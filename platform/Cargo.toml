@@ -12,6 +12,7 @@ freebsd-15 = []
 
 [dependencies]
 libc.workspace = true
+memchr.workspace = true
 rustix.workspace = true
 
 [lints]

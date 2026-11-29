@@ -9,7 +9,8 @@ use rustix::{
 };
 use systemi_platform::{
     error::{Action, Error},
-    read_buf, resolve_beneath,
+    resolve_beneath,
+    utils::fs::read_buf,
 };
 
 const TZ_STR: usize = 40;

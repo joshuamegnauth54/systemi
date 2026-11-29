@@ -12,6 +12,7 @@ license = "BSD-2-Clause AND GPL-3.0-only"
 systemi-platform = { path = "platform" }
 
 libc = "0.2"
+memchr = "2"
 rustix = { version = "1", features = [
   "event",
   "fs",
@@ -23,7 +24,7 @@ rustix = { version = "1", features = [
 ] }
 tracing = "0.1"
 zbus = "6"
-zbus_polkit = { version = "6", default-features = false }
+zbus_polkit = { version = "7", default-features = false }
 zruntime = "0.2"
 
 [profile.release]
