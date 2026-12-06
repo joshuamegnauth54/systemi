@@ -60,8 +60,8 @@ pub mod test_helpers {
             Ok(Self { map: ptr, len })
         }
 
-        pub const fn as_slice(&self, len: usize) -> &[u8] {
-            unsafe { slice::from_raw_parts(self.map.as_ptr().cast(), len) }
+        pub const fn as_slice(&self) -> &[u8] {
+            unsafe { slice::from_raw_parts(self.map.as_ptr().cast(), self.len) }
         }
 
         pub const fn as_mut_slice(&mut self) -> &mut [MaybeUninit<u8>] {

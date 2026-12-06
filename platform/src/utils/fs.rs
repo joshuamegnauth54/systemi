@@ -69,7 +69,7 @@ mod tests {
 
         let result = read_buf(fd.as_fd(), storage.as_mut_slice(), READ_BUF_ERR)?;
         assert_eq!(result, ReadRes::EOF(TEXT.len()));
-        assert_eq!(storage.as_slice(TEXT.len()), TEXT);
+        assert_eq!(&storage.as_slice()[..TEXT.len()], TEXT);
         Ok(())
     }
 
@@ -80,7 +80,7 @@ mod tests {
 
         let result = read_buf(fd.as_fd(), storage.as_mut_slice(), READ_BUF_ERR)?;
         assert_eq!(result, ReadRes::Full);
-        assert_eq!(storage.as_slice(TEXT.len()), TEXT);
+        assert_eq!(storage.as_slice(), &LONG_TEXT[..TEXT.len()]);
         Ok(())
     }
 }

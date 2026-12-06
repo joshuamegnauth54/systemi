@@ -1,10 +1,10 @@
 [workspace]
-members = ["platform", "timedate1"]
 resolver = "3"
+members = ["platform", "timedate1"]
 
 [workspace.package]
-authors = ["Josh Megnauth <jo.sh@tutanota.com>"]
 version = "0.1.0"
+authors = ["Josh Megnauth <jo.sh@tutanota.com>"]
 edition = "2024"
 license = "BSD-2-Clause AND GPL-3.0-only"
 
@@ -13,25 +13,23 @@ systemi-platform = { path = "platform" }
 
 libc = "0.2"
 memchr = "2"
-rustix = { version = "1", features = [
-  "event",
-  "fs",
-  "mm",
-  "pipe",
-  "stdio",
-  "thread",
-  "time",
-] }
+rustix = {
+  version = "1",
+  features = [
+    "event",
+    "fs",
+    "mm",
+    "pipe",
+    "process",
+    "stdio",
+    "thread",
+    "time",
+  ]
+}
 tracing = "0.1"
 zbus = "6"
 zbus_polkit = { version = "7", default-features = false }
 zruntime = "0.2"
-
-[profile.release]
-codegen-units = 1
-lto = true
-panic = "abort"
-strip = true
 
 [workspace.lints.clippy]
 expect_used = "deny"
@@ -48,3 +46,9 @@ std_instead_of_core = "warn"
 
 [workspace.lints.rust]
 unused_must_use = "deny"
+
+[profile.release]
+strip = true
+lto = true
+panic = "abort"
+codegen-units = 1

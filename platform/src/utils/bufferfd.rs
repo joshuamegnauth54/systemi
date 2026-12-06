@@ -9,24 +9,6 @@ use crate::{
     utils::fs::{ReadRes, read_buf},
 };
 
-// TODO: const_format_args
-#[macro_export]
-macro_rules! debug_buf_pos {
-    ($pos:expr, $len:expr) => {{
-        #[cfg(any(debug_assertions, test))]
-        let pos: usize = $pos;
-        #[cfg(any(debug_assertions, test))]
-        let len: usize = $len;
-        #[cfg(any(debug_assertions, test))]
-        debug_assert!(
-            pos <= len,
-            "Buffer position is past the end of the slice: position = {}, length = {}",
-            pos,
-            len
-        );
-    }};
-}
-
 pub struct BufferFd<'slice> {
     buf: &'slice mut [MaybeUninit<u8>],
     pos: usize,
@@ -39,16 +21,14 @@ impl<'slice> BufferFd<'slice> {
     }
 
     #[inline]
-    pub fn as_slice(&self) -> &[u8] {
-        // TODO: const_format_args
-        debug_buf_pos!(self.pos, self.buf.len());
+    pub const fn as_slice(&self) -> &[u8] {
+        debug_assert!(self.pos <= self.buf.len());
         unsafe { slice::from_raw_parts(self.buf.as_ptr().cast(), self.pos) }
     }
 
     #[inline]
-    pub fn spare_capacity(&mut self) -> &mut [MaybeUninit<u8>] {
-        // TODO: const_format_args
-        debug_buf_pos!(self.pos, self.buf.len());
+    pub const fn spare_capacity(&mut self) -> &mut [MaybeUninit<u8>] {
+        debug_assert!(self.pos <= self.buf.len());
         unsafe { self.buf.split_at_mut_unchecked(self.pos).1 }
     }
 
@@ -57,7 +37,7 @@ impl<'slice> BufferFd<'slice> {
         match read_buf(fd, &mut self.buf[self.pos..], msg)? {
             ReadRes::EOF(n) => {
                 self.pos += n;
-                debug_buf_pos!(self.pos, self.buf.len());
+                debug_assert!(self.pos <= self.buf.len());
                 Ok(())
             }
             ReadRes::Full => {
@@ -72,7 +52,7 @@ impl<'slice> BufferFd<'slice> {
         match read_buf(fd, &mut self.buf[self.pos..], msg)? {
             ReadRes::EOF(n) => {
                 self.pos += n;
-                debug_buf_pos!(self.pos, self.buf.len());
+                debug_assert!(self.pos <= self.buf.len());
                 Ok(())
             }
             ReadRes::Full => {
@@ -130,7 +110,7 @@ mod tests {
         let mut buffer = BufferFd::new(storage.as_mut_slice());
 
         buffer.read(fd.as_fd(), READ_ERR)?;
-        assert_buffer(&mut buffer, TEXT);
+        assert_buffer(&mut buffer, &LONG_TEXT[..TEXT.len()]);
         Ok(())
     }
 
@@ -162,7 +142,7 @@ mod tests {
             }
         };
         assert_eq!(error.err, Errno::NOSPC);
-        assert_buffer(&mut buffer, TEXT);
+        assert_buffer(&mut buffer, &LONG_TEXT[..TEXT.len()]);
         Ok(())
     }
 }

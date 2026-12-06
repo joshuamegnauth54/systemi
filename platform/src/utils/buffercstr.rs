@@ -5,10 +5,7 @@ use core::{ffi::CStr, hint::cold_path, mem::MaybeUninit, slice};
 use memchr::memchr;
 use rustix::io::Errno;
 
-use crate::{
-    debug_buf_pos,
-    error::{Action, Error},
-};
+use crate::error::{Action, Error};
 
 /// Buffer of [`CStr`] slices.
 pub struct BufferCStr<'slice> {
@@ -22,8 +19,9 @@ impl<'slice> BufferCStr<'slice> {
         Self { buf, pos: 0 }
     }
 
-    pub fn slice(&self) -> &[u8] {
-        debug_buf_pos!(self.pos, self.buf.len());
+    #[inline]
+    pub const fn slice(&self) -> &[u8] {
+        debug_assert!(self.pos <= self.buf.len());
         // SAFETY: The buffer is owned and controlled by this type. Users can't safely modify the
         // buf while it's borrowed by us to muck around with its bytes.
         unsafe { slice::from_raw_parts(self.buf.as_ptr().cast(), self.pos) }
@@ -36,7 +34,7 @@ impl<'slice> BufferCStr<'slice> {
     /// are not appended.
     #[allow(unsafe_op_in_unsafe_fn)]
     const unsafe fn write(&mut self, src: &[u8]) {
-        debug_buf_pos!(self.pos + src.len(), self.buf.len());
+        debug_assert!(src.len() <= self.buf.len() - self.pos);
         // SAFETY: The buffer is owned and controlled by this type. Users can't safely modify the
         // buf while it's borrowed by us to muck around with its bytes.
         self.buf
@@ -134,6 +132,8 @@ impl<'buf> Iterator for BufferCStrIter<'buf> {
 mod tests {
     use core::{ffi::CStr, mem::MaybeUninit};
 
+    use rustix::io::Errno;
+
     use super::BufferCStr;
 
     const ESP: &str = "Espeon";
@@ -172,19 +172,48 @@ mod tests {
         buf.push_str(ESP).unwrap();
         buf.push_cstr(UMBC).unwrap();
 
-        let val = buf.iter().next().unwrap();
+        let mut iter = buf.iter();
+        let val = iter.next().unwrap();
         assert_eq!(ESP, val.to_str().unwrap());
+        let val = iter.next().unwrap();
         assert_eq!(UMB, val.to_str().unwrap());
 
         buf.push_str(UMB).expect_err("Buffer should be full");
     }
 
     #[test]
-    fn push_cstr_then_str() {}
+    fn push_cstr_then_str() {
+        let mut buf = [MaybeUninit::uninit(); ESP.len() + UMB.len() + 2];
+        let mut buf = BufferCStr::new(&mut buf);
+        buf.push_cstr(UMBC).unwrap();
+        buf.push_str(ESP).unwrap();
+
+        let mut iter = buf.iter();
+        let val = iter.next().unwrap();
+        assert_eq!(UMB, val.to_str().unwrap());
+        let val = iter.next().unwrap();
+        assert_eq!(ESP, val.to_str().unwrap());
+
+        buf.push_str(UMB).expect_err("Buffer should be full");
+    }
 
     #[test]
-    fn zero_sized_push_str() {}
+    fn zero_sized_push_str() {
+        let mut buf = [MaybeUninit::uninit(); 0];
+        let mut buf = BufferCStr::new(&mut buf);
+        let err = buf.push_str(ESP).expect_err("Buffer should be full");
+        assert_eq!(Errno::NOSPC, err.err);
+
+        assert!(buf.iter().next().is_none());
+    }
 
     #[test]
-    fn zero_sized_push_cstr() {}
+    fn zero_sized_push_cstr() {
+        let mut buf = [MaybeUninit::uninit(); 0];
+        let mut buf = BufferCStr::new(&mut buf);
+        let err = buf.push_cstr(UMBC).expect_err("Buffer should be full");
+        assert_eq!(Errno::NOSPC, err.err);
+
+        assert!(buf.iter().next().is_none());
+    }
 }
