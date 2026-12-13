@@ -27,11 +27,41 @@ pub static TZ_ALL: OnceCell<[TimeZone<'static>; TZ_AMT]> = OnceCell::new();
 
 pub struct TimeZone<'t>(pub &'t CStr);
 
-impl TimeZone<'_> {
-    pub fn generate_time_zones(dfd: BorrowedFd<'_>) -> Result<(), Error> {
-        // XXX: Redo this to not use a global static
+#[derive(Default)]
+struct TimeZoneEntries<'tzs> {
+    entries: [&'tzs CStr; TZ_AMT],
+    valid: usize,
+}
+
+impl TimeZoneEntries<'_> {
+    /// Push a new [`CStr`]. Panics on full.
+    fn push(&mut self, s: &CStr) {
+        self.entries[self.valid] = s;
+        self.valid += 1;
+    }
+}
+
+pub struct TimeZones {
+    bytes: [MaybeUninit<u8>; TZ_STR * TZ_AMT],
+    valid: usize,
+}
+
+impl Default for TimeZones {
+    fn default() -> Self {
+        Self {
+            bytes: [MaybeUninit::uninit(); TZ_STR * TZ_AMT],
+            valid: 0,
+        }
+    }
+}
+
+impl TimeZones {
+    pub fn generate_time_zones(
+        &mut self,
+        zoneinfo: BorrowedFd<'_>,
+    ) -> Result<TimeZoneEntries<'_>, Error> {
         let zfd = resolve_beneath(
-            dfd,
+            zoneinfo,
             c"zone1970.tab",
             OFlags::RDONLY,
             Mode::empty(),
@@ -59,18 +89,15 @@ impl TimeZone<'_> {
         }
 
         // zone1970 is a TSV where the third field is time zone. Let's parse.
-        // TODO: get_mut_or_init
-        if TZ_BUF.set([0; TIME_ZONE_LEN * TZ_AMT]).is_err()
-            && TZ_ALL.set([TimeZone(c"UTC"); TZ_AMT]).is_err()
-        {
-            return Ok(());
-        }
+        self.valid = 0;
+        let mut entries = TimeZoneEntries::default();
+        let mut tz_buf = BufferCStr::new(&mut self.bytes);
+        entries.push(
+            tz_buf
+                .push_cstr(c"UTC")
+                .expect("Pushing UTC to empty buffer shouldn't fail"),
+        );
 
-        let mut tz_buf = [MaybeUninit::uninit(); TIME_ZONE_LEN * TZ_AMT];
-        let mut tz_buf = BufferCStr::new(&mut tz_buf);
-        tz_buf
-            .push_cstr(c"UTC")
-            .expect("Pushing UTC to empty buffer shouldn't fail");
         let s = unsafe { str::from_utf8_unchecked(raw_buf.as_slice()) };
         // Example:
         // CH,DE,LI	+4723+00832	Europe/Zurich	Büsingen
@@ -79,9 +106,9 @@ impl TimeZone<'_> {
                 .then(|l| l.split_whitespace().nth(2))
                 .flatten()
         }) {
-            tz_buf.push_str(line)?;
+            entries.push(tz_buf.push_str(line)?);
         }
 
-        Ok(())
+        Ok(entries)
     }
 }

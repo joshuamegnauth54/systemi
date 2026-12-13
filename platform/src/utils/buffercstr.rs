@@ -74,7 +74,7 @@ impl<'slice> BufferCStr<'slice> {
         };
 
         let (_, buf) = self.slice().split_at(self.pos - len);
-        let cs = unsafe { CStr::from_bytes_with_nul_unchecked(&buf) };
+        let cs = unsafe { CStr::from_bytes_with_nul_unchecked(buf) };
 
         Ok(cs)
     }
@@ -96,7 +96,7 @@ impl<'slice> BufferCStr<'slice> {
         }
         let (_, buf) = self.slice().split_at(self.pos - len);
 
-        Ok(unsafe { CStr::from_bytes_with_nul_unchecked(&buf) })
+        Ok(unsafe { CStr::from_bytes_with_nul_unchecked(buf) })
     }
 
     #[inline]
