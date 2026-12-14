@@ -71,6 +71,7 @@ pub enum Action {
     SetGroups,
     SetUid,
     Socket,
+    Stat,
     Write,
 }
 
@@ -101,6 +102,7 @@ impl Display for Action {
             Action::SetGroups => write!(f, "setgroups"),
             Action::SetUid => write!(f, "setuid"),
             Action::Socket => write!(f, "socket"),
+            Action::Stat => write!(f, "stat"),
             Action::Write => write!(f, "write"),
         }
     }

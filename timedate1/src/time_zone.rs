@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-use core::{cell::OnceCell, ffi::CStr, hint::cold_path, mem::MaybeUninit};
+use core::{
+    ffi::CStr,
+    hint::cold_path,
+    iter::{ExactSizeIterator, FusedIterator},
+    mem::MaybeUninit,
+    range::Range,
+    slice,
+};
 
 use rustix::{
     fd::{AsFd, BorrowedFd},
@@ -10,28 +17,76 @@ use rustix::{
 use systemi_platform::{
     error::{Action, Error},
     resolve_beneath,
-    utils::{
-        buffer::{BufferCStr, BufferFd},
-        fs::read_buf,
-    },
+    utils::buffer::{BufferCStr, BufferFd},
 };
+
+/// Default zoneinfo location.
+pub const ZONEINFO: &CStr = c"/usr/share/zoneinfo/";
 
 const TZ_STR: usize = 40;
 const TZ_AMT: usize = 450;
 
-/// Flat buffer of time zone names as NUL terminated strings.
-static TZ_BUF: OnceCell<[u8; TIME_ZONE_LEN * TZ_AMT]> = OnceCell::new();
-
-/// All time zones as parsed from zone1970.tab.
-pub static TZ_ALL: OnceCell<[TimeZone<'static>; TZ_AMT]> = OnceCell::new();
-
 pub struct TimeZone<'t>(pub &'t CStr);
 
-impl TimeZone<'_> {
-    pub fn generate_time_zones(dfd: BorrowedFd<'_>) -> Result<(), Error> {
-        // XXX: Redo this to not use a global static
+/// Sorted time zones from zone1970.tab as NUL terminated [`CStr`]s.
+pub struct TimeZoneEntries<'tzs> {
+    entries: [&'tzs CStr; TZ_AMT],
+    valid: usize,
+}
+
+impl Default for TimeZoneEntries<'_> {
+    fn default() -> Self {
+        Self {
+            entries: [c""; TZ_AMT],
+            valid: 0,
+        }
+    }
+}
+
+impl<'tzs> TimeZoneEntries<'tzs> {
+    /// Push a new [`CStr`]. Panics on full.
+    fn push(&mut self, tz: &'tzs CStr) {
+        self.entries[self.valid] = tz;
+        self.valid += 1;
+    }
+
+    const fn slice(&self) -> &[&'tzs CStr] {
+        unsafe { self.entries.split_at_unchecked(self.valid).0 }
+    }
+
+    /// Search for time zone.
+    pub fn search(&self, tz: &CStr) -> bool {
+        let (entries, _) = unsafe { self.entries.split_at_unchecked(self.valid) };
+        entries.binary_search(&tz).is_ok()
+    }
+
+    pub const fn iter(&self) -> TimeZoneEntriesIter<'_, '_> {
+        TimeZoneEntriesIter { tzs: self, pos: 0 }
+    }
+}
+
+/// Flat buffer of time zone names as NUL terminated strings.
+pub struct TimeZones {
+    bytes: [MaybeUninit<u8>; TZ_STR * TZ_AMT],
+    valid: usize,
+}
+
+impl Default for TimeZones {
+    fn default() -> Self {
+        Self {
+            bytes: [MaybeUninit::uninit(); TZ_STR * TZ_AMT],
+            valid: 0,
+        }
+    }
+}
+
+impl TimeZones {
+    pub fn generate_time_zones(
+        &mut self,
+        zoneinfo: BorrowedFd<'_>,
+    ) -> Result<TimeZoneEntries<'_>, Error> {
         let zfd = resolve_beneath(
-            dfd,
+            zoneinfo,
             c"zone1970.tab",
             OFlags::RDONLY,
             Mode::empty(),
@@ -59,28 +114,104 @@ impl TimeZone<'_> {
         }
 
         // zone1970 is a TSV where the third field is time zone. Let's parse.
-        // TODO: get_mut_or_init
-        if TZ_BUF.set([0; TIME_ZONE_LEN * TZ_AMT]).is_err()
-            && TZ_ALL.set([TimeZone(c"UTC"); TZ_AMT]).is_err()
-        {
-            return Ok(());
-        }
+        let mut ranges = [Range { start: 0, end: 0 }; TZ_AMT];
+        let mut tz_buf = BufferCStr::new(&mut self.bytes);
+        ranges[0] = tz_buf.push_cstr_range(c"UTC")?;
+        self.valid = 1;
 
-        let mut tz_buf = [MaybeUninit::uninit(); TIME_ZONE_LEN * TZ_AMT];
-        let mut tz_buf = BufferCStr::new(&mut tz_buf);
-        tz_buf
-            .push_cstr(c"UTC")
-            .expect("Pushing UTC to empty buffer shouldn't fail");
-        let s = unsafe { str::from_utf8_unchecked(raw_buf.as_slice()) };
+        let zonetab = str::from_utf8(raw_buf.as_slice()).map_err(|_| Error {
+            act: Action::Sanity,
+            err: Errno::INVAL,
+            msg: "zone1970.tab should ALWAYS be UTF8",
+        })?;
         // Example:
         // CH,DE,LI	+4723+00832	Europe/Zurich	Büsingen
-        for line in s.lines().filter_map(|l| {
+        for line in zonetab.lines().filter_map(|l| {
             (!l.starts_with('#'))
-                .then(|l| l.split_whitespace().nth(2))
+                .then(|| l.split_whitespace().nth(2))
                 .flatten()
         }) {
-            tz_buf.push_str(line)?;
+            ranges[self.valid] = tz_buf.push_str_range(line.trim())?;
+            self.valid += 1;
         }
+
+        let mut entries = TimeZoneEntries::default();
+        for range in &ranges[..self.valid] {
+            let slice = unsafe {
+                slice::from_raw_parts(
+                    self.bytes.as_ptr().cast::<u8>().add(range.start),
+                    range.end - range.start,
+                )
+            };
+            entries.push(unsafe { CStr::from_bytes_with_nul_unchecked(slice) });
+        }
+        entries.entries[..self.valid].sort_unstable();
+
+        Ok(entries)
+    }
+}
+
+pub struct TimeZoneEntriesIter<'entries, 'tz> {
+    tzs: &'entries TimeZoneEntries<'tz>,
+    pos: usize,
+}
+
+impl<'entries, 'tz> Iterator for TimeZoneEntriesIter<'entries, 'tz> {
+    type Item = &'tz CStr;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let timezone = self.tzs.slice().get(self.pos)?;
+        self.pos += 1;
+        Some(timezone)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let remaining = self.tzs.valid - self.pos;
+        (remaining, Some(remaining))
+    }
+}
+
+impl ExactSizeIterator for TimeZoneEntriesIter<'_, '_> {}
+impl FusedIterator for TimeZoneEntriesIter<'_, '_> {}
+
+#[cfg(test)]
+mod tests {
+    use rustix::{
+        fd::AsFd,
+        fs::{Mode, OFlags, open},
+    };
+    use systemi_platform::error::{Action, Error};
+
+    use crate::time_zone::{TimeZones, ZONEINFO};
+
+    #[test]
+    fn time_zone_entries_parse() -> Result<(), Error> {
+        let zoneinfo = open(
+            ZONEINFO,
+            OFlags::CLOEXEC | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(|err| Error {
+            act: Action::Open,
+            err,
+            msg: "Opening zone1970.tab from its default location",
+        })?;
+
+        let mut timezones = TimeZones::default();
+        let entries = timezones.generate_time_zones(zoneinfo.as_fd())?;
+
+        assert!(entries.search(c"UTC"), "Dude, where's UTC?");
+        assert!(entries.search(c"Europe/Zurich"));
+        assert!(
+            entries.iter().all(|tz| !tz.to_bytes().is_empty()),
+            "Empty time zone"
+        );
+
+        let mut iter = entries.iter();
+        for tz in &mut iter {
+            tz.to_str().unwrap();
+        }
+        assert!(iter.next().is_none());
 
         Ok(())
     }

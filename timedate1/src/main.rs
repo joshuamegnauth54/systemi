@@ -5,8 +5,9 @@ use rustix::net::{AddressFamily, SocketFlags, SocketType, socketpair};
 use systemi_platform::{
     ServiceFork, close_unneeded_fds,
     error::{Action, Error},
-    fork_it, main_privileged, main_unprivileged,
+    fork_it,
 };
+use systemi_timedate1::platform::{main_privileged, main_unprivileged};
 
 fn main() -> Result<(), Error> {
     close_unneeded_fds()?;

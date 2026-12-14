@@ -49,11 +49,3 @@ pub unsafe fn fork_it(parent: OwnedFd, child: OwnedFd) -> Result<ServiceFork, Er
         }
     }
 }
-
-pub fn main_privileged(helper: OwnedFd) -> Result<(), Error> {
-    todo!()
-}
-
-pub fn main_unprivileged(helper: OwnedFd) -> Result<(), Error> {
-    todo!()
-}
