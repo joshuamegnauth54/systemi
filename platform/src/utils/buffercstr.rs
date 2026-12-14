@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
-use core::{ffi::CStr, hint::cold_path, mem::MaybeUninit, slice};
+use core::{
+    ffi::CStr, hint::cold_path, iter::FusedIterator, mem::MaybeUninit, range::Range, slice,
+};
 
 use memchr::memchr;
 use rustix::io::Errno;
@@ -45,10 +47,11 @@ impl<'slice> BufferCStr<'slice> {
         self.pos += src.len();
     }
 
-    /// Push a string into the buffer.
+    /// Push a string into the buffer and return the range of valid bytes.
     ///
     /// The string must not have embedded NULs.
-    pub fn push_str(&mut self, s: &str) -> Result<&CStr, Error> {
+    pub fn push_str_range(&mut self, s: &str) -> Result<Range<usize>, Error> {
+        let start = self.pos;
         let len = s.len() + 1;
         if self.pos + len > self.buf.len() {
             cold_path();
@@ -73,13 +76,23 @@ impl<'slice> BufferCStr<'slice> {
             self.write(&[0]);
         };
 
-        let (_, buf) = self.slice().split_at(self.pos - len);
-        let cs = unsafe { CStr::from_bytes_with_nul_unchecked(buf) };
-
-        Ok(cs)
+        Ok(Range {
+            start,
+            end: start + len,
+        })
     }
 
-    pub fn push_cstr(&mut self, s: &CStr) -> Result<&CStr, Error> {
+    pub fn push_str(&mut self, s: &str) -> Result<&CStr, Error> {
+        let Range { start, .. } = self.push_str_range(s)?;
+        let (_, buf) = self.slice().split_at(start);
+        Ok(unsafe { CStr::from_bytes_with_nul_unchecked(buf) })
+    }
+
+    /// Push a [`CStr`] into the buffer and return the range of valid bytes.
+    ///
+    /// The string must not have embedded NULs.
+    pub fn push_cstr_range(&mut self, s: &CStr) -> Result<Range<usize>, Error> {
+        let start = self.pos;
         let len = s.count_bytes() + 1;
         if self.pos + len > self.buf.len() {
             cold_path();
@@ -94,8 +107,16 @@ impl<'slice> BufferCStr<'slice> {
         unsafe {
             self.write(s.to_bytes_with_nul());
         }
-        let (_, buf) = self.slice().split_at(self.pos - len);
 
+        Ok(Range {
+            start,
+            end: start + len,
+        })
+    }
+
+    pub fn push_cstr(&mut self, s: &CStr) -> Result<&CStr, Error> {
+        let Range { start, .. } = self.push_cstr_range(s)?;
+        let (_, buf) = self.slice().split_at(start);
         Ok(unsafe { CStr::from_bytes_with_nul_unchecked(buf) })
     }
 
@@ -127,6 +148,8 @@ impl<'buf> Iterator for BufferCStrIter<'buf> {
         Some(unsafe { CStr::from_bytes_with_nul_unchecked(&buf[..=nul]) })
     }
 }
+
+impl FusedIterator for BufferCStrIter<'_> {}
 
 #[cfg(test)]
 mod tests {
