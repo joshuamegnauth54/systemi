@@ -23,7 +23,7 @@ jobs:
           restore-keys: linux-cargo-
       - run: rustup component add clippy rustfmt
       - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features --bins --examples --tests -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo build --workspace --all-targets --all-features
       - run: cargo test --workspace --all-targets --all-features
 
@@ -40,14 +40,11 @@ jobs:
           key: freebsd-cargo-${{ hashFiles('Cargo.lock') }}
           restore-keys: freebsd-cargo-
       - run: |
-          if ! command -v rustup >/dev/null 2>&1; then
-            pkg install -y curl
-            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
-          fi
-          export PATH="$HOME/.cargo/bin:$PATH"
-          rustup update stable
-          rustup component add clippy rustfmt
+          pkg install -y git pkgconf rust
+          cargo fetch --locked
+      - run: |
+          git config --global --add safe.directory "$PWD"
           cargo fmt --all -- --check
-          cargo clippy --workspace --all-targets --all-features --bins --examples --tests -- -D warnings
+          cargo clippy --workspace --all-targets --all-features -- -D warnings
           cargo build --workspace --all-targets --all-features
           cargo test --workspace --all-targets --all-features

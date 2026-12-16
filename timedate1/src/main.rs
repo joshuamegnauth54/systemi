@@ -7,7 +7,10 @@ use systemi_platform::{
     error::{Action, Error},
     fork_it,
 };
-use systemi_timedate1::platform::{main_privileged, main_unprivileged};
+use systemi_timedate1::{
+    helper::{Privileged, Unprivileged},
+    platform::{main_privileged, main_unprivileged},
+};
 
 fn main() -> Result<(), Error> {
     close_unneeded_fds()?;
@@ -30,8 +33,8 @@ fn main() -> Result<(), Error> {
         ServiceFork::Parent {
             helper,
             child: _child,
-        } => main_privileged(helper)?,
-        ServiceFork::Child { helper } => main_unprivileged(helper)?,
+        } => main_privileged(Privileged::new(helper))?,
+        ServiceFork::Child { helper } => main_unprivileged(Unprivileged::new(helper))?,
     }
 
     Ok(())

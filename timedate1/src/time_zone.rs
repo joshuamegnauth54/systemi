@@ -5,6 +5,7 @@ use core::{
     hint::cold_path,
     iter::{ExactSizeIterator, FusedIterator},
     mem::MaybeUninit,
+    num::NonZeroUsize,
     range::Range,
     slice,
 };
@@ -26,7 +27,29 @@ pub const ZONEINFO: &CStr = c"/usr/share/zoneinfo/";
 const TZ_STR: usize = 40;
 const TZ_AMT: usize = 450;
 
-pub struct TimeZone<'t>(pub &'t CStr);
+#[derive(Clone, Copy)]
+pub struct TimeZone {
+    bytes: [u8; TZ_STR],
+    len: NonZeroUsize,
+}
+
+impl TimeZone {
+    pub const fn as_str(&self) -> &str {
+        // SAFETY: TimeZone is always a valid string.
+        unsafe {
+            let (bytes, _) = self.bytes.split_at_unchecked(self.len.get());
+            str::from_utf8_unchecked(bytes)
+        }
+    }
+
+    pub const fn as_cstr(&self) -> &CStr {
+        // SAFETY: TimeZone is always a valid CStr.
+        unsafe {
+            let (bytes, _) = self.bytes.split_at_unchecked(self.len.get());
+            CStr::from_bytes_with_nul_unchecked(bytes)
+        }
+    }
+}
 
 /// Sorted time zones from zone1970.tab as NUL terminated [`CStr`]s.
 pub struct TimeZoneEntries<'tzs> {
