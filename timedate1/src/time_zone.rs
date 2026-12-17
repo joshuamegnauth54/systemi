@@ -104,11 +104,12 @@ impl Default for TimeZones {
 }
 
 impl TimeZones {
-    pub fn generate_time_zones(
+    /// Parse zone1970.tab with respect to zoneinfo, a directory.
+    pub fn parse_zone1790(
         &mut self,
         zoneinfo: BorrowedFd<'_>,
     ) -> Result<TimeZoneEntries<'_>, Error> {
-        let zfd = resolve_beneath(
+        let zonetab = resolve_beneath(
             zoneinfo,
             c"zone1970.tab",
             OFlags::RDONLY,
@@ -116,12 +117,23 @@ impl TimeZones {
             "Opening zone1970.tab to read time zones",
         )?;
 
+        self.parse_time_zones_with(zonetab.as_fd())
+    }
+
+    /// Parse `zonetabfd` as zone1970.tab or something compatible.
+    ///
+    /// `zonetabfd` should be a readable file descriptor to a plain text file with a zone1970
+    /// compatible layout.
+    pub fn parse_time_zones_with(
+        &mut self,
+        zonetabfd: BorrowedFd<'_>,
+    ) -> Result<TimeZoneEntries<'_>, Error> {
         // zone1970.tab is only like, 18K so this buffer has ample room.
         let mut raw_buf = [MaybeUninit::uninit(); 32 * 1024];
         let mut raw_buf = BufferFd::new(&mut raw_buf);
-        raw_buf.read_eof(zfd.as_fd(), "Reading /usr/share/zoneinfo/zone1970.tab")?;
+        raw_buf.read_eof(zonetabfd, "Reading /usr/share/zoneinfo/zone1970.tab")?;
 
-        let stat = fstat(zfd.as_fd()).map_err(|err| Error {
+        let stat = fstat(zonetabfd).map_err(|err| Error {
             act: Action::Stat,
             err,
             msg: "fstat zone1970.tab descriptor",
@@ -199,6 +211,8 @@ impl FusedIterator for TimeZoneEntriesIter<'_, '_> {}
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use rustix::{
         fd::AsFd,
         fs::{Mode, OFlags, open},
@@ -221,10 +235,11 @@ mod tests {
         })?;
 
         let mut timezones = TimeZones::default();
-        let entries = timezones.generate_time_zones(zoneinfo.as_fd())?;
+        let entries = timezones.parse_zone1790(zoneinfo.as_fd())?;
 
         assert!(entries.search(c"UTC"), "Dude, where's UTC?");
         assert!(entries.search(c"Europe/Zurich"));
+        assert!(!entries.search(c"Hyrule"));
         assert!(
             entries.iter().all(|tz| !tz.to_bytes().is_empty()),
             "Empty time zone"
@@ -234,6 +249,42 @@ mod tests {
         for tz in &mut iter {
             tz.to_str().unwrap();
         }
+        assert!(iter.next().is_none());
+
+        Ok(())
+    }
+
+    /// Test a file of fake time zones.
+    ///
+    /// This is useful to ensure all of the time zones parse despite any assumptions made in the
+    /// parser itself.
+    #[test]
+    fn time_zone_entries_fake() -> Result<(), Error> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("assets")
+            .join("zone666.tab");
+        let zoneinfo = open(
+            path,
+            OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::RDONLY,
+            Mode::empty(),
+        )
+        .map_err(|err| Error {
+            act: Action::Open,
+            err,
+            msg: "Opening zone666.tab from assets/zone666.tab",
+        })?;
+
+        let mut timezones = TimeZones::default();
+        let entries = timezones.parse_time_zones_with(zoneinfo.as_fd())?;
+
+        let mut iter = entries.iter();
+        assert_eq!(c"Hoenn/Rustboro_City", iter.next().unwrap());
+        assert_eq!(c"Hyrule", iter.next().unwrap());
+        assert_eq!(c"Johto/New_Bark_Town", iter.next().unwrap());
+        assert_eq!(c"Kanto/Saffron_City", iter.next().unwrap());
+        assert_eq!(c"Mars/UAC", iter.next().unwrap());
+        assert_eq!(c"Sinnoh/Floaroma_Town", iter.next().unwrap());
+        assert_eq!(c"UTC", iter.next().unwrap());
         assert!(iter.next().is_none());
 
         Ok(())
